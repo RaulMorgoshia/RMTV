@@ -38,6 +38,7 @@ class MyHomePage extends StatefulWidget {
 class _MyHomePageState extends State<MyHomePage> {
   String accessToken = '';
   String m3u8Url = '';
+  String m3u8Current = '';
 
   // ტოკენის გენერირება სერვერზე, ჩამოტვირთვა და ცვლადში შენახვა
   Future<void> _createToken() async {
@@ -95,6 +96,7 @@ class _MyHomePageState extends State<MyHomePage> {
       for (var item in data) {
         String slug = item['attributes']['slug'];
         String name = item['attributes']['name'];
+        m3u8Current = item['relationships']['currentProgram']['data']['attributes']['name'];
         extractedData.add({'slug': slug, 'name': name});
       }
     } else {
