@@ -180,7 +180,6 @@ class _MyHomePageState extends State<MyHomePage> {
                                     subtitle: Text(
                                         extractedData[index]['slug'] ?? ''),
                                     onTap: () {
-
                                      _loadM3u8(extractedData[index]['slug']);
                                       // Navigate to the next page when item is clicked
                                       Navigator.push(
