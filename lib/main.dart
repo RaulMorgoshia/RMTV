@@ -28,7 +28,7 @@ class MyTvApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-        title: 'SilkGO TV',
+        title: 'RMTV',
         debugShowCheckedModeBanner: false,
         theme: ThemeData(
           colorScheme: ColorScheme.fromSeed(
@@ -204,7 +204,7 @@ class _SilkGoTvPageState extends State<SilkGoTvPage> {
         backgroundColor: const Color(0xFF101014),
         titleSpacing: 20,
         title: const Text(
-          'SilkGO TV',
+          'RMTV',
           style: TextStyle(fontWeight: FontWeight.w700, letterSpacing: 0.2),
         ),
         actions: [
