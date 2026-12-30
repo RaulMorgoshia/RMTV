@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
@@ -51,7 +50,6 @@ class SilkGoTvPage extends StatefulWidget {
 
 class _SilkGoTvPageState extends State<SilkGoTvPage> {
   final SilkGoApi _api = SilkGoApi();
-  final FlutterSecureStorage _storage = const FlutterSecureStorage();
   List<SilkGoChannel> _channels = const [];
   SilkGoChannel? _selected;
   SilkGoStreamChunk? _currentChunk;
@@ -62,7 +60,6 @@ class _SilkGoTvPageState extends State<SilkGoTvPage> {
   StreamSubscription<String>? _playerErrorSubscription;
   bool _loading = true;
   bool _opening = false;
-  bool _loggedIn = false;
   bool _needsLogin = false;
   bool _playbackFailed = false;
   int _playRequestId = 0;
@@ -85,7 +82,7 @@ class _SilkGoTvPageState extends State<SilkGoTvPage> {
     _player = Player();
     _videoController = VideoController(_player);
     _playerErrorSubscription = _player.stream.error.listen(_setPlaybackError);
-    _checkAuthAndLoad();
+    _loadChannels();
   }
 
   void _setPlaybackError(String errorText) {
@@ -101,11 +98,6 @@ class _SilkGoTvPageState extends State<SilkGoTvPage> {
           ? 'ამ არხზე წვდომისთვის შედით SilkGo-ში. შესაძლოა მოქმედი პაკეტიც დაგჭირდეთ.'
           : errorText;
     });
-  }
-
-  Future<void> _checkAuthAndLoad() async {
-    _loggedIn = await _storage.read(key: 'silkgo.accessToken') != null;
-    await _loadChannels();
   }
 
   Future<void> _loadChannels() async {
@@ -241,7 +233,6 @@ class _SilkGoTvPageState extends State<SilkGoTvPage> {
       builder: (_) => const LoginDialog(),
     );
     if (result == true && mounted) {
-      setState(() => _loggedIn = true);
       final selected = _selected;
       final activeProgram = _activeProgram;
       final archiveDateTime = _archiveDateTime;
@@ -254,11 +245,6 @@ class _SilkGoTvPageState extends State<SilkGoTvPage> {
         );
       }
     }
-  }
-
-  Future<void> _logout() async {
-    await _api.signOut();
-    if (mounted) setState(() => _loggedIn = false);
   }
 
   Future<void> _togglePlayback() => _player.playOrPause();
@@ -311,27 +297,6 @@ class _SilkGoTvPageState extends State<SilkGoTvPage> {
           'RMTV',
           style: TextStyle(fontWeight: FontWeight.w700, letterSpacing: 0.2),
         ),
-        actions: [
-          if (_selected != null && _selected!.rewindAllowed)
-            IconButton(
-              tooltip: 'გადახვევა / არქივი',
-              onPressed: _openProgramArchive,
-              icon: const Icon(Icons.history_rounded),
-            ),
-          IconButton(
-            tooltip: _loggedIn ? 'გასვლა' : 'შესვლა',
-            onPressed: _loggedIn ? _logout : _login,
-            icon: Icon(
-              _loggedIn ? Icons.logout_rounded : Icons.account_circle_outlined,
-            ),
-          ),
-          IconButton(
-            tooltip: 'არხების განახლება',
-            onPressed: _loading ? null : _loadChannels,
-            icon: const Icon(Icons.refresh_rounded),
-          ),
-          const SizedBox(width: 8),
-        ],
       ),
       body: SafeArea(
         child: LayoutBuilder(
@@ -355,11 +320,11 @@ class _SilkGoTvPageState extends State<SilkGoTvPage> {
               top: false,
               child: Padding(
                 padding: EdgeInsets.fromLTRB(12, 4, 12, 8),
-                child: Text(
-                  'Silk TV-ის სერვისები და კონტენტი Silknet-ის საკუთრებაა. აპი გამოიყენება საგანმანათლებლო მიზნით.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 10, color: Colors.white54),
-                ),
+            child: Text(
+              'შექმნილია RM-ის მიერ',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 10, color: Colors.white54),
+            ),
               ),
             ),
     );
