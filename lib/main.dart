@@ -16,6 +16,7 @@ import 'widgets/common/login_dialog.dart';
 import 'widgets/player/fullscreen_player_page.dart';
 import 'widgets/player/player_details.dart';
 import 'widgets/player/player_surface.dart';
+import 'widgets/programs/program_archive_sheet.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -53,6 +54,9 @@ class _SilkGoTvPageState extends State<SilkGoTvPage> {
   final FlutterSecureStorage _storage = const FlutterSecureStorage();
   List<SilkGoChannel> _channels = const [];
   SilkGoChannel? _selected;
+  SilkGoStreamChunk? _currentChunk;
+  SilkGoProgram? _activeProgram;
+  DateTime? _archiveDateTime;
   late final Player _player;
   late final VideoController _videoController;
   StreamSubscription<String>? _playerErrorSubscription;
@@ -63,6 +67,17 @@ class _SilkGoTvPageState extends State<SilkGoTvPage> {
   bool _playbackFailed = false;
   int _playRequestId = 0;
   String? _error;
+
+  bool get _isArchiveMode =>
+      _archiveDateTime != null ||
+      (_currentChunk != null && !_currentChunk!.isLive);
+
+  String? get _archiveLabel {
+    final dt = _archiveDateTime;
+    if (dt == null) return null;
+    String two(int v) => v.toString().padLeft(2, '0');
+    return 'არქივი: ${two(dt.day)}.${two(dt.month)} ${two(dt.hour)}:${two(dt.minute)}';
+  }
 
   @override
   void initState() {
@@ -115,10 +130,38 @@ class _SilkGoTvPageState extends State<SilkGoTvPage> {
     }
   }
 
-  Future<void> _play(SilkGoChannel channel) async {
+  Future<void> _play(
+    SilkGoChannel channel, {
+    SilkGoProgram? program,
+    DateTime? at,
+  }) async {
+    final targetTime = at ?? program?.startTime;
+    final sameChannelChunk = _selected?.id == channel.id &&
+        _currentChunk != null &&
+        !_playbackFailed;
+
+    // Fast path: seek inside the currently loaded archive chunk if covered.
+    if (targetTime != null &&
+        sameChannelChunk &&
+        !_currentChunk!.isLive &&
+        _currentChunk!.containsDateTime(targetTime)) {
+      final offset = _currentChunk!.offsetSecondsFor(targetTime);
+      setState(() {
+        _activeProgram = program;
+        _archiveDateTime = targetTime;
+        _error = null;
+      });
+      await _player.seek(Duration(seconds: offset));
+      await _player.play();
+      return;
+    }
+
     final requestId = ++_playRequestId;
     setState(() {
       _selected = channel;
+      _activeProgram = program;
+      _archiveDateTime = targetTime;
+      if (targetTime == null) _currentChunk = null;
       _opening = true;
       _playbackFailed = false;
       _error = null;
@@ -129,18 +172,67 @@ class _SilkGoTvPageState extends State<SilkGoTvPage> {
       await _player.stop();
       if (!mounted || requestId != _playRequestId) return;
 
-      final stream = await _api.fetchStream(channel);
+      final chunk = await _api.fetchStream(channel, at: targetTime);
       if (!mounted || requestId != _playRequestId) return;
 
-      await _player.open(Media(stream.toString()), play: true);
+      final startOffset = targetTime != null && chunk.seekSeconds > 0
+          ? Duration(seconds: chunk.seekSeconds)
+          : null;
+
+      await _player.open(
+        Media(chunk.url.toString(), start: startOffset),
+        play: true,
+      );
       if (mounted && requestId == _playRequestId) {
-        setState(() => _opening = false);
+        setState(() {
+          _currentChunk = chunk;
+          _opening = false;
+        });
       }
     } catch (error) {
       if (requestId == _playRequestId) {
         _setPlaybackError(error.toString());
       }
     }
+  }
+
+  Future<void> _playLive() async {
+    final selected = _selected;
+    if (selected == null) return;
+    await _play(selected);
+  }
+
+  Future<void> _seekBy(Duration delta) async {
+    if (!_isArchiveMode) return;
+    final duration = _player.state.duration;
+    final current = _player.state.position;
+    final maxMs = duration.inMilliseconds;
+    if (maxMs <= 0) return;
+    final targetMs = (current + delta).inMilliseconds.clamp(0, maxMs);
+    await _player.seek(Duration(milliseconds: targetMs));
+  }
+
+  Future<void> _openProgramArchive() async {
+    final selected = _selected;
+    if (selected == null || !selected.rewindAllowed) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      constraints: const BoxConstraints(maxWidth: 640),
+      builder: (context) => FractionallySizedBox(
+        heightFactor: 0.78,
+        child: ProgramArchiveSheet(
+          api: _api,
+          channel: selected,
+          isArchiveMode: _isArchiveMode,
+          activeProgram: _activeProgram,
+          onSelectProgram: (program) => _play(selected, program: program),
+          onSelectDateTime: (dt) => _play(selected, at: dt),
+          onGoLive: _playLive,
+        ),
+      ),
+    );
   }
 
   Future<void> _login() async {
@@ -151,8 +243,16 @@ class _SilkGoTvPageState extends State<SilkGoTvPage> {
     if (result == true && mounted) {
       setState(() => _loggedIn = true);
       final selected = _selected;
+      final activeProgram = _activeProgram;
+      final archiveDateTime = _archiveDateTime;
       await _loadChannels();
-      if (selected != null) await _play(selected);
+      if (selected != null) {
+        await _play(
+          selected,
+          program: activeProgram,
+          at: archiveDateTime,
+        );
+      }
     }
   }
 
@@ -176,6 +276,10 @@ class _SilkGoTvPageState extends State<SilkGoTvPage> {
           videoController: _videoController,
           channel: _selected!,
           onTogglePlayback: _togglePlayback,
+          isArchiveMode: _isArchiveMode,
+          activeProgram: _activeProgram,
+          onGoLive: _isArchiveMode ? _playLive : null,
+          onSeekBy: _isArchiveMode ? _seekBy : null,
         ),
       ),
     );
@@ -208,6 +312,12 @@ class _SilkGoTvPageState extends State<SilkGoTvPage> {
           style: TextStyle(fontWeight: FontWeight.w700, letterSpacing: 0.2),
         ),
         actions: [
+          if (_selected != null && _selected!.rewindAllowed)
+            IconButton(
+              tooltip: 'გადახვევა / არქივი',
+              onPressed: _openProgramArchive,
+              icon: const Icon(Icons.history_rounded),
+            ),
           IconButton(
             tooltip: _loggedIn ? 'გასვლა' : 'შესვლა',
             onPressed: _loggedIn ? _logout : _login,
@@ -276,7 +386,7 @@ class _SilkGoTvPageState extends State<SilkGoTvPage> {
                 const SizedBox(width: 12),
                 CountBadge(count: _channels.length),
                 const Spacer(),
-                const LiveBadge(),
+                LiveBadge(isArchive: _isArchiveMode),
               ],
             ),
           ),
@@ -291,7 +401,7 @@ class _SilkGoTvPageState extends State<SilkGoTvPage> {
                     selectedChannel: _selected,
                     loading: _loading,
                     isTv: true,
-                    onChannelTap: _play,
+                    onChannelTap: (channel) => _play(channel),
                     onRefresh: _loadChannels,
                   ),
                 ),
@@ -320,6 +430,7 @@ class _SilkGoTvPageState extends State<SilkGoTvPage> {
                                 player: _player,
                                 videoController: _videoController,
                                 onOpenFullscreen: _openFullscreen,
+                                isArchiveMode: _isArchiveMode,
                               ),
                             ),
                           ),
@@ -331,6 +442,12 @@ class _SilkGoTvPageState extends State<SilkGoTvPage> {
                           player: _player,
                           isTv: true,
                           onTogglePlayback: _togglePlayback,
+                          isArchiveMode: _isArchiveMode,
+                          activeProgram: _activeProgram,
+                          archiveLabel: _archiveLabel,
+                          onOpenArchive: _openProgramArchive,
+                          onGoLive: _playLive,
+                          onSeekBy: _seekBy,
                         ),
                         if (_error != null && _channels.isNotEmpty) ...[
                           const SizedBox(height: 10),
@@ -363,6 +480,7 @@ class _SilkGoTvPageState extends State<SilkGoTvPage> {
               player: _player,
               videoController: _videoController,
               onOpenFullscreen: _openFullscreen,
+              isArchiveMode: _isArchiveMode,
             ),
           ),
           const SizedBox(height: 8),
@@ -372,6 +490,12 @@ class _SilkGoTvPageState extends State<SilkGoTvPage> {
             player: _player,
             isTv: false,
             onTogglePlayback: _togglePlayback,
+            isArchiveMode: _isArchiveMode,
+            activeProgram: _activeProgram,
+            archiveLabel: _archiveLabel,
+            onOpenArchive: _openProgramArchive,
+            onGoLive: _playLive,
+            onSeekBy: _seekBy,
           ),
           if (_error != null && _channels.isNotEmpty) ...[
             const SizedBox(height: 8),
@@ -406,7 +530,7 @@ class _SilkGoTvPageState extends State<SilkGoTvPage> {
               selectedChannel: _selected,
               loading: _loading,
               isTv: false,
-              onChannelTap: _play,
+              onChannelTap: (channel) => _play(channel),
               onRefresh: _loadChannels,
             ),
           ),

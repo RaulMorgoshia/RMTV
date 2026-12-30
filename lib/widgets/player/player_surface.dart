@@ -14,6 +14,7 @@ class PlayerSurface extends StatelessWidget {
     required this.player,
     required this.videoController,
     required this.onOpenFullscreen,
+    this.isArchiveMode = false,
   });
 
   final SilkGoChannel? selectedChannel;
@@ -22,6 +23,7 @@ class PlayerSurface extends StatelessWidget {
   final Player player;
   final VideoController videoController;
   final VoidCallback onOpenFullscreen;
+  final bool isArchiveMode;
 
   @override
   Widget build(BuildContext context) {
@@ -76,7 +78,11 @@ class PlayerSurface extends StatelessWidget {
                 );
               },
             ),
-          const Positioned(left: 14, top: 14, child: LiveBadge()),
+          Positioned(
+            left: 14,
+            top: 14,
+            child: LiveBadge(isArchive: isArchiveMode),
+          ),
           if (showVideo)
             Positioned(
               right: 10,

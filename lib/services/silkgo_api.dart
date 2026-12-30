@@ -62,11 +62,65 @@ class SilkGoApi {
         .toList(growable: false);
   }
 
-  Future<Uri> fetchStream(SilkGoChannel channel) async {
+  /// Fetches the EPG program schedule for [channel] on the given calendar [date].
+  Future<List<SilkGoProgram>> fetchPrograms(
+    SilkGoChannel channel,
+    DateTime date,
+  ) async {
+    if (channel.channelId.isEmpty) {
+      return const [];
+    }
+    final dateStr = _apiDateOnly(date);
+    final uri = Uri.parse('$_apiBase/programs').replace(
+      queryParameters: {
+        'channelId': channel.channelId,
+        'startDate': dateStr,
+      },
+    );
+    final response = await _client.get(uri, headers: await _streamHeaders());
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw _apiError(response);
+    }
+
+    final data = _decode(response.body)['data'];
+    if (data is! List) return const [];
+
+    final dayStart = DateTime(date.year, date.month, date.day);
+    final dayEnd = dayStart.add(const Duration(days: 1));
+    final seen = <String>{};
+    final result = <SilkGoProgram>[];
+
+    for (final item in data) {
+      if (item is! Map) continue;
+      final program = SilkGoProgram.fromJson(Map<String, dynamic>.from(item));
+      if (program == null) continue;
+      // The API may include following days starting from startDate.
+      if (!program.startTime.isBefore(dayEnd) ||
+          !program.finishTime.isAfter(dayStart)) {
+        continue;
+      }
+      final key = '${program.startTime.toIso8601String()}_${program.name}';
+      if (seen.add(key)) {
+        result.add(program);
+      }
+    }
+
+    result.sort((a, b) => a.startTime.compareTo(b.startTime));
+    return result;
+  }
+
+  /// Fetches a live or catch-up HLS stream chunk for [channel].
+  ///
+  /// When [at] is omitted or null, the current live stream is returned.
+  Future<SilkGoStreamChunk> fetchStream(
+    SilkGoChannel channel, {
+    DateTime? at,
+  }) async {
+    final target = at ?? DateTime.now();
     final uri = Uri.parse(
       '$_apiBase/channel/chunk/${Uri.encodeComponent(channel.id)}',
     ).replace(queryParameters: {
-      'datetime': _apiDate(DateTime.now()),
+      'datetime': _apiDate(target),
       'allowProgressive': '1',
       'center': '1',
     });
@@ -84,7 +138,14 @@ class SilkGoApi {
     if (streamUri == null || !streamUri.hasScheme) {
       throw const SilkGoException('SilkGo-მ ამ არხისთვის ნაკადი ვერ დააბრუნა.');
     }
-    return streamUri;
+
+    return SilkGoStreamChunk(
+      url: streamUri,
+      isLive: at == null || attributes['live'] == true,
+      startTs: int.tryParse('${attributes['startTs'] ?? ''}'),
+      endTs: int.tryParse('${attributes['endTs'] ?? ''}'),
+      seekSeconds: int.tryParse('${attributes['seek'] ?? 0}') ?? 0,
+    );
   }
 
   Future<void> signOut() async {
@@ -199,10 +260,15 @@ class SilkGoApi {
     };
   }
 
-  static String _apiDate(DateTime date) {
+  static String _apiDateOnly(DateTime date) {
     String twoDigits(int value) => value.toString().padLeft(2, '0');
     final year = date.year.toString().padLeft(4, '0');
-    return '$year-${twoDigits(date.month)}-${twoDigits(date.day)} '
+    return '$year-${twoDigits(date.month)}-${twoDigits(date.day)}';
+  }
+
+  static String _apiDate(DateTime date) {
+    String twoDigits(int value) => value.toString().padLeft(2, '0');
+    return '${_apiDateOnly(date)} '
         '${twoDigits(date.hour)}:${twoDigits(date.minute)}:${twoDigits(date.second)}';
   }
 
